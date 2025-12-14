@@ -308,6 +308,166 @@ static void sceneCards(Solver* solver)
     }
 }
 
+static void sceneCloth(Solver* solver)
+{
+    // AVBD Cloth Simulation Demo
+    // This scene demonstrates the power of AVBD for cloth simulation
+    solver->clear();
+
+    // Ground plane
+    new Rigid(solver, { 100, 1 }, 0.0f, 0.5f, { 0, -5, 0 });
+
+    // Cloth parameters
+    const int W = 20;  // Width (number of particles)
+    const int H = 20;  // Height (number of particles)
+    const float particleSize = 0.3f;  // Visual size of each particle
+    const float particleMass = 0.1f;  // Mass per particle
+    const float spacing = 0.5f;  // Distance between particles
+    const float startX = -W * spacing * 0.5f;
+    const float startY = 10.0f;
+
+    // Constraint stiffness parameters
+    // AVBD's adaptive penalty allows us to use INFINITY for stretch constraints
+    // while still maintaining stability!
+    const float stretchStiffness = INFINITY;  // Stretch resistance (very stiff)
+    const float shearStiffness = 50000.0f;    // Shear resistance (medium)
+    const float bendStiffness = 5000.0f;      // Bending resistance (soft)
+
+    // Create cloth particles as rigid bodies
+    Rigid* particles[W][H];
+    for (int x = 0; x < W; x++)
+    {
+        for (int y = 0; y < H; y++)
+        {
+            // Pin the top corners
+            bool isPinned = (y == H - 1) && (x == 0 || x == W - 1);
+            float density = isPinned ? 0.0f : particleMass / (particleSize * particleSize);
+            
+            particles[x][y] = new Rigid(
+                solver,
+                { particleSize, particleSize },
+                density,
+                0.5f,
+                { startX + x * spacing, startY - y * spacing, 0.0f }
+            );
+        }
+    }
+
+    // Create structural constraints (stretch resistance)
+    // Horizontal constraints
+    for (int x = 0; x < W - 1; x++)
+    {
+        for (int y = 0; y < H; y++)
+        {
+            new Joint(
+                solver,
+                particles[x][y],
+                particles[x + 1][y],
+                { particleSize * 0.5f, 0 },
+                { -particleSize * 0.5f, 0 },
+                { stretchStiffness, stretchStiffness, 0.0f }  // Only XY constraints, no rotation
+            );
+        }
+    }
+
+    // Vertical constraints
+    for (int x = 0; x < W; x++)
+    {
+        for (int y = 0; y < H - 1; y++)
+        {
+            new Joint(
+                solver,
+                particles[x][y],
+                particles[x][y + 1],
+                { 0, -particleSize * 0.5f },
+                { 0, particleSize * 0.5f },
+                { stretchStiffness, stretchStiffness, 0.0f }
+            );
+        }
+    }
+
+    // Create shear constraints (diagonal springs for shear resistance)
+    for (int x = 0; x < W - 1; x++)
+    {
+        for (int y = 0; y < H - 1; y++)
+        {
+            // Diagonal 1: top-left to bottom-right
+            new Spring(
+                solver,
+                particles[x][y],
+                particles[x + 1][y + 1],
+                { particleSize * 0.5f, -particleSize * 0.5f },
+                { -particleSize * 0.5f, particleSize * 0.5f },
+                shearStiffness,
+                spacing * 1.414f  // sqrt(2) * spacing
+            );
+
+            // Diagonal 2: top-right to bottom-left
+            new Spring(
+                solver,
+                particles[x + 1][y],
+                particles[x][y + 1],
+                { -particleSize * 0.5f, -particleSize * 0.5f },
+                { particleSize * 0.5f, particleSize * 0.5f },
+                shearStiffness,
+                spacing * 1.414f
+            );
+        }
+    }
+
+    // Create bending constraints (skip-one springs for bending resistance)
+    // Horizontal bending
+    for (int x = 0; x < W - 2; x++)
+    {
+        for (int y = 0; y < H; y++)
+        {
+            new Spring(
+                solver,
+                particles[x][y],
+                particles[x + 2][y],
+                { 0, 0 },
+                { 0, 0 },
+                bendStiffness,
+                spacing * 2.0f
+            );
+        }
+    }
+
+    // Vertical bending
+    for (int x = 0; x < W; x++)
+    {
+        for (int y = 0; y < H - 2; y++)
+        {
+            new Spring(
+                solver,
+                particles[x][y],
+                particles[x][y + 2],
+                { 0, 0 },
+                { 0, 0 },
+                bendStiffness,
+                spacing * 2.0f
+            );
+        }
+    }
+
+    // Ignore collisions between adjacent particles to improve performance
+    for (int x = 0; x < W - 1; x++)
+    {
+        for (int y = 0; y < H - 1; y++)
+        {
+            // Ignore collisions for all adjacent pairs
+            new IgnoreCollision(solver, particles[x][y], particles[x + 1][y]);
+            new IgnoreCollision(solver, particles[x][y], particles[x][y + 1]);
+            new IgnoreCollision(solver, particles[x][y], particles[x + 1][y + 1]);
+            new IgnoreCollision(solver, particles[x + 1][y], particles[x][y + 1]);
+        }
+    }
+
+    // Add some obstacles for the cloth to interact with
+    new Rigid(solver, { 3, 3 }, 1.0f, 0.5f, { -3, 5, 0 });
+    new Rigid(solver, { 3, 3 }, 1.0f, 0.5f, { 3, 3, 0 });
+}
+
 
 static void (*scenes[])(Solver*) =
 {
@@ -329,7 +489,8 @@ static void (*scenes[])(Solver*) =
     sceneJointGrid,
     sceneNet,
     sceneMotor,
-    sceneFracture
+    sceneFracture,
+    sceneCloth
 };
 
 static const char* sceneNames[] = {
@@ -351,7 +512,8 @@ static const char* sceneNames[] = {
     "Joint Grid",
     "Net",
     "Motor",
-    "Fracture"
+    "Fracture",
+    "Cloth (AVBD)"
 };
 
-static const int sceneCount = 19;
+static const int sceneCount = 20;
